@@ -19,14 +19,18 @@
 ## 镜像地址与标签
 
 ```bash
+# GitHub Container Registry
 docker pull ghcr.io/mrasong/caddy:latest
+
+# Docker Hub
+docker pull mrasong/caddy:latest
 ```
 
 - `latest`：最新稳定版 Caddy
 - `2.11`：对应次版本号的最新补丁版
 - `2.11.9`：固定具体版本号
 
-GitHub Actions 每天自动检测上游 `caddyserver/caddy` Release，待官方 Docker 镜像发布后自动编译并推送到 GHCR，同时也支持在 Actions 页面通过 `workflow_dispatch` 手动触发指定版本构建。
+GitHub Actions 每天自动检测上游 `caddyserver/caddy` Release，待官方 Docker 镜像发布后自动编译并同步推送到 GHCR 和 Docker Hub，同时也支持在 Actions 页面通过 `workflow_dispatch` 手动触发指定版本构建。
 
 ## 快速使用
 

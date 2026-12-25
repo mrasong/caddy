@@ -19,14 +19,18 @@ Multi-architecture (`linux/amd64`, `linux/arm64`) Docker image based on the offi
 ## Image & Tags
 
 ```bash
+# GitHub Container Registry
 docker pull ghcr.io/mrasong/caddy:latest
+
+# Docker Hub
+docker pull mrasong/caddy:latest
 ```
 
 - `latest`: Latest stable Caddy release
 - `2.11`: Latest patch release for the minor version
 - `2.11.9`: Pinned exact Caddy version
 
-GitHub Actions checks upstream `caddyserver/caddy` releases daily and automatically builds and pushes new versions to GHCR once the official Docker images are available. Manual builds for specific versions are also supported via `workflow_dispatch`.
+GitHub Actions checks upstream `caddyserver/caddy` releases daily and automatically builds and pushes new versions to both GHCR and Docker Hub once the official Docker images are available. Manual builds for specific versions are also supported via `workflow_dispatch`.
 
 ## Quick Start
 
