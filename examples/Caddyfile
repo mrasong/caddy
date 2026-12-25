@@ -1,0 +1,36 @@
+{
+	email admin@example.com
+}
+
+# 1. Cloudflare (single API Token with Zone.Zone:Read + Zone.DNS:Edit)
+cf.example.com {
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+		resolvers 1.1.1.1
+	}
+	reverse_proxy app1:8080
+}
+
+# 2. Tencent Cloud / DNSPod (caddy-dns/tencentcloud)
+tc.example.com {
+	tls {
+		dns tencentcloud {
+			secret_id {env.TENCENTCLOUD_SECRET_ID}
+			secret_key {env.TENCENTCLOUD_SECRET_KEY}
+		}
+		resolvers 119.29.29.29
+	}
+	reverse_proxy app2:8080
+}
+
+# 3. Alibaba Cloud DNS (caddy-dns/alidns)
+ali.example.com {
+	tls {
+		dns alidns {
+			access_key_id {env.ALIYUN_ACCESS_KEY_ID}
+			access_key_secret {env.ALIYUN_ACCESS_KEY_SECRET}
+		}
+		resolvers 223.5.5.5
+	}
+	reverse_proxy app3:8080
+}

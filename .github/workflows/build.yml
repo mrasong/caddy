@@ -1,0 +1,171 @@
+name: Build and Push Caddy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - .github/workflows/build.yml
+  schedule:
+    - cron: "0 4 * * *" # Check upstream Caddy releases daily at 04:00 UTC
+  workflow_dispatch:
+    inputs:
+      caddy_version:
+        description: "Caddy version to build (leave empty for latest stable, e.g. 2.11.9)"
+        required: false
+        default: ""
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  check-version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      minor: ${{ steps.ver.outputs.minor }}
+      image: ${{ steps.ver.outputs.image }}
+      is_latest: ${{ steps.ver.outputs.is_latest }}
+      should_build: ${{ steps.ver.outputs.should_build }}
+    steps:
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve Caddy version and check availability
+        id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VER: ${{ github.event.inputs.caddy_version }}
+        run: |
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          IMAGE="ghcr.io/${OWNER}/caddy"
+          LATEST_VER=$(gh api repos/caddyserver/caddy/releases/latest --jq '.tag_name' | sed 's/^v//')
+
+          if [ -n "$INPUT_VER" ]; then
+            VER="${INPUT_VER#v}"
+          else
+            VER="$LATEST_VER"
+          fi
+
+          MINOR=$(echo "$VER" | cut -d. -f1,2)
+          IS_LATEST=$([ "$VER" = "$LATEST_VER" ] && echo "true" || echo "false")
+
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "minor=$MINOR" >> "$GITHUB_OUTPUT"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+          echo "is_latest=$IS_LATEST" >> "$GITHUB_OUTPUT"
+
+          # Verify official Docker Hub images are published (they may lag behind GitHub releases)
+          if ! docker manifest inspect "caddy:${VER}-builder" >/dev/null 2>&1 || \
+             ! docker manifest inspect "caddy:${VER}" >/dev/null 2>&1; then
+            echo "Official Docker image caddy:${VER} is not available yet."
+            if [ "${{ github.event_name }}" = "schedule" ]; then
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            exit 1
+          fi
+
+          # Skip scheduled builds if this version already exists in GHCR
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            if docker manifest inspect "${IMAGE}:${VER}" >/dev/null 2>&1; then
+              echo "Image ${IMAGE}:${VER} already exists, skipping scheduled build."
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+
+          echo "should_build=true" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check-version
+    if: needs.check-version.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build and verify modules (amd64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: caddy-test:local
+          build-args: CADDY_VERSION=${{ needs.check-version.outputs.version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test DNS modules
+        run: |
+          docker run --rm caddy-test:local caddy version
+          MODULES=$(docker run --rm caddy-test:local caddy list-modules)
+          for mod in \
+            dns.providers.cloudflare \
+            dns.providers.tencentcloud \
+            dns.providers.alidns \
+            dns.providers.huaweicloud \
+            dns.providers.acmedns \
+            dns.providers.porkbun \
+            dns.providers.duckdns \
+            dns.providers.digitalocean \
+            dns.providers.namecheap \
+            dns.providers.vultr \
+            dns.providers.godaddy; do
+            echo "$MODULES" | grep -qx "$mod" || { echo "Missing module: $mod"; exit 1; }
+            echo "Verified module: $mod"
+          done
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Prepare tags
+        id: tags
+        run: |
+          IMAGE="${{ needs.check-version.outputs.image }}"
+          VER="${{ needs.check-version.outputs.version }}"
+          MINOR="${{ needs.check-version.outputs.minor }}"
+          {
+            echo "list<<EOF"
+            echo "${IMAGE}:${VER}"
+            echo "${IMAGE}:${MINOR}"
+            if [ "${{ needs.check-version.outputs.is_latest }}" = "true" ]; then
+              echo "${IMAGE}:latest"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build and push multi-arch image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: false
+          sbom: false
+          build-args: CADDY_VERSION=${{ needs.check-version.outputs.version }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          tags: ${{ steps.tags.outputs.list }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Clean up orphaned untagged GHCR images
+        uses: dataaxiom/ghcr-cleanup-action@v1
+        with:
+          delete-untagged: true
+          validate: true
